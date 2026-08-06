@@ -1,0 +1,9 @@
+history.json
+history.tmp
+__pycache__/
+*.pyc
+.env
+settings.json
+settings.tmp
+run.log
+run.bat

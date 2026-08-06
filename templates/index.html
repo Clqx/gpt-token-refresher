@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPT Token Refresher</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --border:#30363d; --fg:#e6edf3; --dim:#8b949e;
+          --accent:#2f81f7; --green:#3fb950; --red:#f85149; --amber:#d29922; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--fg); font:14px/1.6 "Segoe UI",system-ui,sans-serif; }
+  .wrap { max-width:1080px; margin:0 auto; padding:24px 16px 60px; }
+  h1 { font-size:22px; margin-bottom:4px; }
+  h1 .tag { font-size:12px; color:var(--dim); font-weight:normal; margin-left:10px; }
+  .sub { color:var(--dim); margin-bottom:20px; }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:18px; margin-bottom:18px; }
+  .panel h2 { font-size:15px; margin-bottom:12px; color:var(--accent); }
+  label { display:block; color:var(--dim); font-size:12px; margin:10px 0 4px; }
+  textarea, input[type=text], input[type=number], input[type=password], select {
+    width:100%; background:#0d1117; border:1px solid var(--border); border-radius:6px;
+    color:var(--fg); padding:8px 10px; font:13px/1.5 ui-monospace,Consolas,monospace; }
+  textarea { resize:vertical; min-height:88px; }
+  input:focus, textarea:focus, select:focus { outline:none; border-color:var(--accent); }
+  .row { display:flex; gap:14px; flex-wrap:wrap; }
+  .row > div { flex:1; min-width:200px; }
+  .checks { display:flex; gap:18px; margin-top:12px; flex-wrap:wrap; }
+  .checks label { display:flex; align-items:center; gap:6px; margin:0; color:var(--fg); font-size:13px; cursor:pointer; }
+  button { background:var(--accent); color:#fff; border:none; border-radius:6px; padding:9px 22px;
+           font-size:14px; cursor:pointer; margin-top:14px; }
+  button:disabled { background:#30363d; cursor:not-allowed; }
+  button.ghost { background:transparent; border:1px solid var(--border); color:var(--dim); padding:4px 10px; font-size:12px; margin:0; }
+  .badge { display:inline-block; padding:2px 10px; border-radius:12px; font-size:12px; }
+  .b-pending { background:#30363d; } .b-running { background:var(--amber); color:#000; }
+  .b-success { background:var(--green); color:#000; } .b-failed { background:var(--red); }
+  #log { background:#010409; border:1px solid var(--border); border-radius:6px; padding:10px;
+         height:280px; overflow-y:auto; font:12px/1.6 ui-monospace,Consolas,monospace; white-space:pre-wrap; }
+  .kv { display:flex; margin:6px 0; align-items:center; gap:8px; }
+  .kv .k { width:130px; color:var(--dim); flex-shrink:0; }
+  .kv .v { font:13px ui-monospace,Consolas,monospace; word-break:break-all; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { padding:7px 8px; border-bottom:1px solid var(--border); text-align:left; }
+  th { color:var(--dim); font-weight:normal; font-size:12px; }
+  .ok { color:var(--green); } .fail { color:var(--red); }
+  details { margin-top:10px; } summary { cursor:pointer; color:var(--dim); font-size:13px; }
+  .muted { color:var(--dim); font-size:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🔄 GPT Token Refresher<span class="tag">accessToken → GrizzlySMS 接码 → refresh_token</span></h1>
+  <div class="sub" id="cfgLine">正在读取配置状态…</div>
+
+  <details class="panel" id="cfgPanel">
+    <summary style="font-size:15px;color:var(--accent)">⚙️ 配置中心（代理池 / GrizzlySMS / 邮箱池，全部 API 化管理）</summary>
+    <div style="margin-top:14px">
+      <h2 style="font-size:14px">代理池（每行一个，任务运行时随机抽取）</h2>
+      <textarea id="proxyPool" placeholder="socks5h://user:pass@host:port&#10;http://user:pass@host:port" style="min-height:70px"></textarea>
+      <button class="ghost" onclick="saveProxies()">保存代理池</button>
+      <span class="muted" id="proxyStatus"></span>
+
+      <h2 style="font-size:14px;margin-top:16px">GrizzlySMS 接码（保存后立即生效）</h2>
+      <div class="row">
+        <div><label>API Key</label><input type="password" id="cfgSmsKey" placeholder="GrizzlySMS API Key"></div>
+        <div><label>Service</label><input type="text" id="cfgSmsService" placeholder="如 openai / ot"></div>
+        <div><label>Country（any=自动选）</label><input type="text" id="cfgSmsCountry" placeholder="如 10 / any"></div>
+        <div><label>换号重试</label><input type="number" id="cfgSmsRetries" min="1" max="20" placeholder="3"></div>
+      </div>
+      <div class="row">
+        <div><label>价格上限 maxPrice（留空=不限，官方参数）</label><input type="text" id="cfgSmsMaxPrice" placeholder="如 50"></div>
+        <div><label>运营商白名单 providerIds（逗号分隔）</label><input type="text" id="cfgProviderIds" placeholder="如 1,2,3"></div>
+        <div><label>运营商黑名单 exceptProviderIds</label><input type="text" id="cfgExceptIds" placeholder="如 4,5"></div>
+      </div>
+      <button class="ghost" onclick="saveGrizzly()">保存接码配置</button>
+      <button class="ghost" onclick="checkBalance()">💰 查询余额</button>
+      <span class="muted" id="grizzlyStatus"></span>
+      <div id="grizzlyInfo" class="muted" style="margin-top:6px"></div>
+
+      <div style="margin-top:14px;border-top:1px dashed var(--border);padding-top:10px">
+        <label style="margin-top:0">📊 实时价格速查（国家列表实时拉自 GrizzlySMS，点"应用"一键写入配置并保存）</label>
+        <div class="row">
+          <div><label>国家</label><select id="priceCountry"><option value="">加载中…</option></select></div>
+          <div><label>服务代码（留空=该国全部服务）</label><input type="text" id="priceService" placeholder="如 dr"></div>
+          <div style="flex:0;min-width:auto;align-self:end"><button class="ghost" onclick="queryPrices()">查询</button></div>
+        </div>
+        <div id="priceInfo" class="muted" style="margin-top:6px"></div>
+        <table id="priceTable" style="display:none;margin-top:6px">
+          <thead><tr><th>服务</th><th>价格 ($)</th><th>库存</th><th></th></tr></thead>
+          <tbody id="priceBody"></tbody>
+        </table>
+      </div>
+
+      <h2 style="font-size:14px;margin-top:16px">邮箱池（通用 API 邮箱，格式：email----取码地址，OTP 全自动 API 收取）</h2>
+      <textarea id="emailLines" placeholder="a@x.com----https://mail-api.example.com/get_code?email=a@x.com&#10;b@y.com----https://..." style="min-height:60px"></textarea>
+      <button class="ghost" onclick="importEmails()">导入邮箱</button>
+      <span class="muted" id="emailStatus"></span>
+      <table style="margin-top:8px">
+        <thead><tr><th>邮箱</th><th>取码地址</th><th>状态</th><th>导入时间</th><th></th></tr></thead>
+        <tbody id="emailBody"><tr><td colspan="5" class="muted">暂无</td></tr></tbody>
+      </table>
+    </div>
+  </details>
+
+  <div class="panel">
+    <h2>① 输入账号信息</h2>
+    <label>ChatGPT accessToken（必填，email 会自动从 JWT 解析）</label>
+    <textarea id="at" placeholder="粘贴 ChatGPT Web 会话 accessToken…"></textarea>
+    <div class="row">
+      <div><label>邮箱（可选，默认从 JWT 解析）</label><input type="text" id="email" placeholder="x@y.com"></div>
+      <div><label>代理（可选，默认从代理池随机抽取）</label><input type="text" id="proxy" placeholder="留空自动从代理池抽取"></div>
+    </div>
+    <details>
+      <summary>GrizzlySMS 覆盖配置（可选，默认读主项目 config）</summary>
+      <div class="row">
+        <div><label>API Key</label><input type="password" id="smsKey" placeholder="留空用主项目配置"></div>
+        <div><label>Service</label><input type="text" id="smsService" placeholder="如 ot"></div>
+        <div><label>Country</label><input type="text" id="smsCountry" placeholder="如 0"></div>
+        <div><label>换号重试次数</label><input type="number" id="smsRetries" min="1" max="10" placeholder="3"></div>
+      </div>
+    </details>
+    <div class="checks">
+      <label><input type="checkbox" id="skipPlan"> 跳过 AT 在线校验</label>
+      <label><input type="checkbox" id="noSave"> 不落盘凭证文件</label>
+    </div>
+    <button id="go" onclick="startJob()">🚀 开始接码刷新</button>
+    <span class="muted" style="margin-left:10px">注意：每次运行会消耗接码费用；失败的号码会自动取消释放。</span>
+  </div>
+
+  <div class="panel" id="runPanel" style="display:none">
+    <h2>② 运行状态 <span id="jobBadge" class="badge b-pending">pending</span></h2>
+    <div id="log"></div>
+    <div id="otpBox" style="display:none;margin-top:10px;background:#1c2128;border:1px solid var(--amber);border-radius:6px;padding:10px">
+      📧 <b>等待邮箱验证码</b>：<span id="otpEmail"></span> 的登录 OTP 需要人工提交
+      <div class="row" style="margin-top:8px">
+        <div><input type="text" id="otpCode" placeholder="输入 6 位验证码" maxlength="8"></div>
+        <div style="flex:0;min-width:auto"><button onclick="submitOtp()" style="margin:0">提交验证码</button></div>
+      </div>
+    </div>
+    <div id="result" style="margin-top:14px"></div>
+  </div>
+
+  <div class="panel">
+    <h2>③ 历史记录 <button class="ghost" style="float:right" onclick="clearHistory()">清空</button></h2>
+    <table>
+      <thead><tr><th>时间</th><th>邮箱</th><th>套餐</th><th>手机号</th><th>结果</th><th>refresh_token</th></tr></thead>
+      <tbody id="histBody"><tr><td colspan="6" class="muted">暂无</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+let currentJob = null, pollTimer = null;
+
+async function loadConfig() {
+  try {
+    const c = await (await fetch('/api/settings')).json();
+    const g = c.grizzly, ep = c.email_pool || {};
+    document.getElementById('cfgLine').textContent =
+      '代理池: ' + (c.proxy_pool || []).length + ' 个 ｜ GrizzlySMS key: ' +
+      (g.api_key_set ? '已配置 ' + g.api_key_masked : '⚠️ 未配置') +
+      ' (service=' + (g.service || '-') + ' country=' + (g.country || '-') + ') ｜ 邮箱池: ' +
+      (ep.total || 0) + ' 个（可用 ' + (ep.available || 0) + '）｜ OTP: 全 API 自动';
+    document.getElementById('proxyPool').value = (c.proxy_pool || []).join('\n');
+    if (g.service) document.getElementById('cfgSmsService').value = g.service;
+    if (g.country) document.getElementById('cfgSmsCountry').value = g.country;
+    if (g.service && !document.getElementById('priceService').value) document.getElementById('priceService').value = g.service;
+    if (g.max_retries) document.getElementById('cfgSmsRetries').value = g.max_retries;
+    if (g.max_price) document.getElementById('cfgSmsMaxPrice').value = g.max_price;
+    if (g.provider_ids) document.getElementById('cfgProviderIds').value = g.provider_ids;
+    if (g.except_provider_ids) document.getElementById('cfgExceptIds').value = g.except_provider_ids;
+    loadEmails();
+    loadCountries(g.country);
+  } catch(e) { document.getElementById('cfgLine').textContent = '配置读取失败: ' + e; }
+}
+
+async function loadCountries(preselect) {
+  const sel = document.getElementById('priceCountry');
+  try {
+    const r = await (await fetch('/api/grizzly/countries')).json();
+    if (!r.ok) { sel.innerHTML = '<option value="">加载失败: ' + (r.error || '') + '</option>'; return; }
+    sel.innerHTML = (r.countries || []).map(c =>
+      '<option value="' + c.code + '">' + (c.chn ? c.chn + ' / ' : '') + c.name + ' (' + c.code + ')</option>').join('');
+    if (preselect && preselect !== 'any' && sel.querySelector('option[value="' + preselect + '"]')) sel.value = preselect;
+  } catch(e) { sel.innerHTML = '<option value="">加载失败</option>'; }
+}
+
+async function queryPrices() {
+  const info = document.getElementById('priceInfo');
+  const tbl = document.getElementById('priceTable'), body = document.getElementById('priceBody');
+  const svc = document.getElementById('priceService').value.trim();
+  const ctry = document.getElementById('priceCountry').value;
+  if (!ctry) { info.textContent = '请先选择国家'; return; }
+  info.textContent = '查询中…'; tbl.style.display = 'none';
+  let qs = '?country=' + encodeURIComponent(ctry);
+  if (svc) qs += '&service=' + encodeURIComponent(svc);
+  const r = await (await fetch('/api/grizzly/prices' + qs)).json();
+  if (!r.ok) { info.textContent = '⚠️ ' + r.error; return; }
+  const svcMap = ((r.prices || {})[ctry]) || {};
+  const rows = Object.entries(svcMap)
+    .map(([s, v]) => ({s, cost: parseFloat(v.price != null ? v.price : v.cost), count: v.count || 0}))
+    .filter(x => !isNaN(x.cost) && x.count > 0)
+    .sort((a, b) => a.cost - b.cost);
+  if (!rows.length) { info.textContent = '该国家暂无可用价格数据'; return; }
+  info.textContent = '共 ' + rows.length + ' 个服务（按价格升序），dr = OpenAI/ChatGPT ✅ 已高亮，点击"应用"= service+country+maxPrice 一键保存';
+  body.innerHTML = rows.map(x => {
+    const isDr = x.s === 'dr';
+    return '<tr' + (isDr ? ' style="background:rgba(63,185,80,.12)"' : '') + '>' +
+      '<td>' + x.s + (isDr ? ' <span class="ok">✅ OpenAI</span>' : '') + '</td>' +
+      '<td>' + x.cost + '</td><td>' + x.count + '</td>' +
+      '<td><button class="ghost" onclick="applyCfg(\'' + x.s + '\',\'' + ctry + '\',' + x.cost + ')">应用</button></td></tr>';
+  }).join('');
+  tbl.style.display = '';
+}
+
+async function applyCfg(svc, ctry, cost) {
+  if (svc !== 'dr' && !confirm('⚠️ service=' + svc + ' 不是 OpenAI（OpenAI 应为 dr）。\n改成它会导致收不到 ChatGPT 验证短信，确定要切换吗？')) return;
+  document.getElementById('cfgSmsService').value = svc;
+  document.getElementById('cfgSmsCountry').value = ctry;
+  document.getElementById('cfgSmsMaxPrice').value = cost;
+  await saveGrizzly();
+  document.getElementById('priceInfo').textContent =
+    '✅ 已应用并保存: service=' + svc + ' country=' + ctry + ' maxPrice=' + cost + '（可在上方手动调整上限）';
+}
+
+async function saveProxies() {
+  const r = await (await fetch('/api/settings/proxies', {method:'PUT', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({proxies: document.getElementById('proxyPool').value})})).json();
+  document.getElementById('proxyStatus').textContent = r.ok ? (' 已保存 ' + r.count + ' 个') : (' ' + r.error);
+  loadConfig();
+}
+
+async function saveGrizzly() {
+  const body = {
+    api_key: document.getElementById('cfgSmsKey').value.trim(),
+    service: document.getElementById('cfgSmsService').value.trim(),
+    country: document.getElementById('cfgSmsCountry').value.trim(),
+    max_retries: parseInt(document.getElementById('cfgSmsRetries').value) || null,
+    max_price: document.getElementById('cfgSmsMaxPrice').value.trim(),
+    provider_ids: document.getElementById('cfgProviderIds').value.trim(),
+    except_provider_ids: document.getElementById('cfgExceptIds').value.trim(),
+  };
+  const r = await (await fetch('/api/settings/grizzly', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(body)})).json();
+  document.getElementById('grizzlyStatus').textContent = r.ok ? (' 已保存 ' + r.api_key_masked) : (' ' + r.error);
+  document.getElementById('cfgSmsKey').value = '';
+  loadConfig();
+}
+
+async function checkBalance() {
+  const el = document.getElementById('grizzlyInfo');
+  el.textContent = '查询余额中…';
+  const r = await (await fetch('/api/grizzly/balance')).json();
+  el.textContent = r.ok ? ('💰 当前余额: ' + r.balance) : ('⚠️ ' + r.error);
+}
+
+async function loadEmails() {
+  const r = await (await fetch('/api/emails')).json();
+  const tb = document.getElementById('emailBody');
+  if (!r.rows || !r.rows.length) { tb.innerHTML = '<tr><td colspan="5" class="muted">暂无</td></tr>'; return; }
+  tb.innerHTML = r.rows.map(function(x) {
+    return '<tr><td>' + x.email + '</td><td class="muted">' + (x.code_url_masked || '') + '</td>'
+      + '<td>' + (x.status === 'available' ? '<span class="ok">可用</span>' : '<span class="fail">' + x.status + '</span>') + '</td>'
+      + '<td class="muted">' + (x.imported_at || '') + '</td>'
+      + '<td><button class="ghost" onclick="deleteEmail(\'' + x.email + '\')">删除</button></td></tr>';
+  }).join('');
+}
+
+async function importEmails() {
+  const lines = document.getElementById('emailLines').value.trim();
+  if (!lines) { alert('请粘贴邮箱行（email----取码地址）'); return; }
+  const r = await (await fetch('/api/emails', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({lines: lines})})).json();
+  document.getElementById('emailStatus').textContent = r.ok
+    ? (' 导入 ' + r.inserted + ' 个，跳过 ' + r.skipped + ' 个') : (' ' + r.error);
+  if (r.ok) document.getElementById('emailLines').value = '';
+  loadConfig();
+}
+
+async function deleteEmail(email) {
+  if (!confirm('删除邮箱 ' + email + '？')) return;
+  await fetch('/api/emails/' + encodeURIComponent(email), {method:'DELETE'});
+  loadConfig();
+}
+
+async function startJob() {
+  const at = document.getElementById('at').value.trim();
+  if (!at) { alert('请粘贴 accessToken'); return; }
+  const body = {
+    access_token: at,
+    email: document.getElementById('email').value.trim(),
+    proxy: document.getElementById('proxy').value.trim(),
+    sms_api_key: document.getElementById('smsKey').value.trim(),
+    sms_service: document.getElementById('smsService').value.trim(),
+    sms_country: document.getElementById('smsCountry').value.trim(),
+    sms_retries: parseInt(document.getElementById('smsRetries').value) || null,
+    skip_plan_check: document.getElementById('skipPlan').checked,
+    save_credential: !document.getElementById('noSave').checked,
+  };
+  const r = await (await fetch('/api/jobs', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})).json();
+  if (!r.ok) { alert(r.error); return; }
+  currentJob = r.job_id;
+  document.getElementById('runPanel').style.display = 'block';
+  document.getElementById('result').innerHTML = '';
+  document.getElementById('log').textContent = '';
+  document.getElementById('go').disabled = true;
+  pollTimer = setInterval(poll, 2000);
+  poll();
+}
+
+async function poll() {
+  if (!currentJob) return;
+  const j = await (await fetch('/api/jobs/' + currentJob)).json();
+  if (!j.ok) return;
+  const badge = document.getElementById('jobBadge');
+  badge.textContent = j.status; badge.className = 'badge b-' + j.status;
+  const logEl = document.getElementById('log');
+  logEl.textContent = j.log.join('\n');
+  logEl.scrollTop = logEl.scrollHeight;
+  checkOtpWaiting();
+  if (j.status === 'success' || j.status === 'failed') {
+    clearInterval(pollTimer); pollTimer = null;
+    document.getElementById('go').disabled = false;
+    document.getElementById('otpBox').style.display = 'none';
+    renderResult(j.result || {});
+    loadHistory();
+  }
+}
+
+async function checkOtpWaiting() {
+  try {
+    const r = await (await fetch('/api/otp/waiting')).json();
+    const box = document.getElementById('otpBox');
+    if (r.ok && r.waiting && r.waiting.length) {
+      document.getElementById('otpEmail').textContent = r.waiting[0].email || '';
+      box.style.display = 'block';
+    } else {
+      box.style.display = 'none';
+    }
+  } catch(e) {}
+}
+
+async function submitOtp() {
+  const email = document.getElementById('otpEmail').textContent.trim();
+  const code = document.getElementById('otpCode').value.trim();
+  if (!email || !code) { alert('请输入验证码'); return; }
+  const r = await (await fetch('/api/otp', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({email: email, code: code})})).json();
+  if (r.ok) {
+    document.getElementById('otpCode').value = '';
+    document.getElementById('otpBox').style.display = 'none';
+  } else {
+    alert(r.error || '提交失败（可能已超时，请查看日志）');
+  }
+}
+
+function kv(k, v, copyVal) {
+  if (!v) return '';
+  const btn = copyVal ? '<button class="ghost" data-copy>复制</button>' : '';
+  return '<div class="kv"><span class="k">' + k + '</span><span class="v">' + v + '</span>'
+    + (copyVal ? '<button class="ghost" onclick="navigator.clipboard.writeText(\'' + copyVal + '\')">复制</button>' : '') + '</div>';
+}
+
+function renderResult(r) {
+  const el = document.getElementById('result');
+  if (!r.ok) { el.innerHTML = '<div class="fail">❌ ' + (r.error || '失败') + '</div>'; return; }
+  const p = r.phone || {};
+  el.innerHTML = '<div class="ok" style="margin-bottom:8px">✅ 完成！</div>'
+    + kv('email', r.email)
+    + kv('plan', r.plan_type)
+    + kv('account_id', r.account_id)
+    + kv('手机号', p.phone ? '+' + p.phone : '')
+    + kv('短信码', p.sms_code)
+    + kv('换号次数', p.attempts)
+    + kv('refresh_token', r.refresh_token, r.refresh_token)
+    + kv('新 access_token', r.access_token, r.access_token)
+    + kv('凭证文件', r.file_path);
+}
+
+async function loadHistory() {
+  const r = await (await fetch('/api/history')).json();
+  const tb = document.getElementById('histBody');
+  if (!r.rows || !r.rows.length) { tb.innerHTML = '<tr><td colspan="6" class="muted">暂无</td></tr>'; return; }
+  tb.innerHTML = r.rows.map(function(x) {
+    const rtBtn = x.refresh_token
+      ? '<button class="ghost" onclick="navigator.clipboard.writeText(\'' + x.refresh_token + '\')">复制RT</button>' : '-';
+    return '<tr><td class="muted">' + (x.finished_at || x.created_at || '') + '</td>'
+      + '<td>' + (x.email || '-') + '</td><td>' + (x.plan_type || '-') + '</td>'
+      + '<td>' + (x.phone ? '+' + x.phone : '-') + '</td>'
+      + '<td class="' + (x.ok ? 'ok' : 'fail') + '">' + (x.ok ? '成功' : ('失败: ' + (x.error || '').slice(0, 40))) + '</td>'
+      + '<td>' + rtBtn + '</td></tr>';
+  }).join('');
+}
+
+async function clearHistory() {
+  if (!confirm('确定清空历史记录？')) return;
+  await fetch('/api/history', {method: 'DELETE'});
+  loadHistory();
+}
+
+loadConfig(); loadHistory();
+</script>
+</body>
+</html>
